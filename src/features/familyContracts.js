@@ -19,9 +19,26 @@ const REPORT_MODAL_ID = 'contract:report';
 const CALC_MODAL_ID = 'contract:calc';
 const OPEN_BUTTON_ID = 'contract:open';
 const SAVE_PREFIX = 'contract:save:';
+const PICK_PREFIX = 'contract:pick:';
+const ADD_BUTTON_ID = 'contract:add';
+const DONE_BUTTON_ID = 'contract:done';
+const CANCEL_BUTTON_ID = 'contract:cancel';
+const MEMBER_MODAL_ID = 'contract:member';
+const CUSTOM_MODAL_ID = 'contract:custom';
 const PANEL_BUTTON_LABEL = 'Внести контракт';
 const pendingCalcs = new Map();
+const drafts = new Map();
 const PENDING_MS = 10 * 60 * 1000;
+const CONTRACT_CHOICES = [
+  { id: 'p1', label: 'Пограбування I' },
+  { id: 'p2', label: 'Пограбування II' },
+  { id: 'p3', label: 'Пограбування III' },
+  { id: 'v1', label: 'Викрадення I' },
+  { id: 'v2', label: 'Викрадення II' },
+  { id: 'v3', label: 'Викрадення III' },
+  { id: 'v4', label: 'Викрадення IV' },
+  { id: 'v5', label: 'Викрадення V' },
+];
 
 function loadStore() {
   const raw = readJson(FILE, {});
@@ -378,8 +395,8 @@ function panelPayload(family) {
           family
             ? `сім'я **${family.name}** [${family.tag}]`
             : `сім'я Nemiroff [${familyTag()}]`,
-          'натисни кнопку і встав рядки з планшета.',
-          'бот сам порахує внесок і відсоток кожного.',
+          'натисни кнопку, обери контракт і додай учасників.',
+          'для кожного: нік, static ID і значення з планшета.',
         ].join('\n'),
       }),
     ],
@@ -401,6 +418,203 @@ function buildReportModal() {
 
 function buildCalcModal() {
   return buildPasteModal(CALC_MODAL_ID, 'підрахунок контракту');
+}
+
+function draftKey(guildId, userId) {
+  return `${guildId}:${userId}`;
+}
+
+function getDraft(guildId, userId) {
+  const hit = drafts.get(draftKey(guildId, userId));
+  if (!hit) return null;
+  if (Date.now() - hit.at > PENDING_MS) {
+    drafts.delete(draftKey(guildId, userId));
+    return null;
+  }
+  return hit;
+}
+
+function putDraft(guildId, userId, draft) {
+  drafts.set(draftKey(guildId, userId), { ...draft, at: Date.now() });
+}
+
+function clearDraft(guildId, userId) {
+  drafts.delete(draftKey(guildId, userId));
+}
+
+function summarizeDraft(draft) {
+  const total = draft.people.reduce((sum, person) => sum + person.amount, 0);
+  const unit = unitForContract(
+    draft.contract,
+    draft.people.map((person) => person.amount),
+  );
+  const people = draft.people
+    .map((person) => ({
+      ...person,
+      points: person.amount,
+      share: total > 0 ? Math.round((person.amount / total) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'uk'));
+  return {
+    contracts: [
+      {
+        name: draft.contract,
+        when: null,
+        people,
+        total,
+        unit,
+        gamePercent: people.reduce(
+          (sum, person) => sum + (Number.isFinite(person.percent) ? person.percent : 0),
+          0,
+        ),
+        percentMismatch: false,
+        incomplete: false,
+        completed: false,
+      },
+    ],
+  };
+}
+
+function pickerPayload() {
+  const robbery = CONTRACT_CHOICES.filter((item) => item.id.startsWith('p')).map((item) =>
+    new ButtonBuilder()
+      .setCustomId(`${PICK_PREFIX}${item.id}`)
+      .setLabel(item.label)
+      .setStyle(ButtonStyle.Danger),
+  );
+  const theft = CONTRACT_CHOICES.filter((item) => item.id.startsWith('v')).map((item) =>
+    new ButtonBuilder()
+      .setCustomId(`${PICK_PREFIX}${item.id}`)
+      .setLabel(item.label)
+      .setStyle(ButtonStyle.Secondary),
+  );
+  return {
+    embeds: [
+      brandEmbed({
+        title: 'новий контракт',
+        description: 'обери контракт, потім додай учасників по одному.',
+      }),
+    ],
+    components: [
+      new ActionRowBuilder().addComponents(...robbery),
+      new ActionRowBuilder().addComponents(...theft),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`${PICK_PREFIX}other`)
+          .setLabel('Інша назва')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId(CANCEL_BUTTON_ID)
+          .setLabel('Скасувати')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+    flags: MessageFlags.Ephemeral,
+  };
+}
+
+function draftPayload(draft) {
+  const lines = draft.people.length
+    ? draft.people.map(
+        (person, index) =>
+          `${index + 1}. **${person.name}** · ${person.staticId} · **${person.amount}**${
+            Number.isFinite(person.percent) ? ` · ${person.percent}%` : ''
+          }`,
+      )
+    : ['ще нікого не додано'];
+  return {
+    embeds: [
+      brandEmbed({
+        title: `Контракт «${draft.contract}»`,
+        description: [
+          'додавай учасників по одному: нік, static ID і значення.',
+          '',
+          ...lines,
+        ].join('\n'),
+      }),
+    ],
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(ADD_BUTTON_ID)
+          .setLabel('Додати учасника')
+          .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId(DONE_BUTTON_ID)
+          .setLabel('Порахувати')
+          .setStyle(ButtonStyle.Success)
+          .setDisabled(!draft.people.length),
+        new ButtonBuilder()
+          .setCustomId(CANCEL_BUTTON_ID)
+          .setLabel('Скасувати')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+  };
+}
+
+function buildMemberModal() {
+  const modal = new ModalBuilder().setCustomId(MEMBER_MODAL_ID).setTitle('учасник контракту');
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('nick')
+        .setLabel('Нік у грі')
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(2)
+        .setMaxLength(32)
+        .setRequired(true)
+        .setPlaceholder('Ezekiel Nemiroff'),
+    ),
+    new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('static')
+        .setLabel('Static ID')
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(1)
+        .setMaxLength(12)
+        .setRequired(true)
+        .setPlaceholder('395'),
+    ),
+    new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('amount')
+        .setLabel('Значення з планшета')
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(1)
+        .setMaxLength(10)
+        .setRequired(true)
+        .setPlaceholder('21'),
+    ),
+    new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('percent')
+        .setLabel('Відсоток, якщо є в планшеті')
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(1)
+        .setMaxLength(6)
+        .setRequired(false)
+        .setPlaceholder('35'),
+    ),
+  );
+  return modal;
+}
+
+function buildCustomContractModal() {
+  const modal = new ModalBuilder().setCustomId(CUSTOM_MODAL_ID).setTitle('назва контракту');
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('name')
+        .setLabel('Назва контракту')
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(2)
+        .setMaxLength(80)
+        .setRequired(true)
+        .setPlaceholder('Викрадення V'),
+    ),
+  );
+  return modal;
 }
 
 function pendingKey(guildId, userId) {
@@ -494,7 +708,138 @@ async function postContracts(interaction, contracts, staticId) {
 
 async function handleContractsInteraction(interaction) {
   if (interaction.isButton() && interaction.customId === OPEN_BUTTON_ID) {
-    await interaction.showModal(buildReportModal());
+    clearDraft(interaction.guildId, interaction.user.id);
+    await interaction.reply(pickerPayload());
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith(PICK_PREFIX)) {
+    const choice = interaction.customId.slice(PICK_PREFIX.length);
+    if (choice === 'other') {
+      await interaction.showModal(buildCustomContractModal());
+      return true;
+    }
+    const picked = CONTRACT_CHOICES.find((item) => item.id === choice);
+    if (!picked) {
+      await interaction.reply(errorReply('невідомий контракт'));
+      return true;
+    }
+    const draft = { contract: picked.label, people: [] };
+    putDraft(interaction.guildId, interaction.user.id, draft);
+    await interaction.update(draftPayload(draft));
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === ADD_BUTTON_ID) {
+    const draft = getDraft(interaction.guildId, interaction.user.id);
+    if (!draft) {
+      await interaction.reply(errorReply('чернетка застаріла · натисни кнопку ще раз'));
+      return true;
+    }
+    await interaction.showModal(buildMemberModal());
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === CANCEL_BUTTON_ID) {
+    clearDraft(interaction.guildId, interaction.user.id);
+    await interaction.update({
+      embeds: [brandEmbed({ title: 'скасовано', description: 'контракт не записано' })],
+      components: [],
+    });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === DONE_BUTTON_ID) {
+    const draft = getDraft(interaction.guildId, interaction.user.id);
+    if (!draft?.people?.length) {
+      await interaction.reply(errorReply('спочатку додай хоча б одного учасника'));
+      return true;
+    }
+    const parsed = summarizeDraft(draft);
+    const embeds = calcEmbeds(parsed).slice(0, 10);
+    const posted = await postContracts(interaction, parsed.contracts, null);
+    if (posted.error) {
+      embeds.push(
+        brandEmbed({
+          title: 'в історію не записано',
+          color: BRAND.warn,
+          description: posted.error,
+        }),
+      );
+    }
+    clearDraft(interaction.guildId, interaction.user.id);
+    await interaction.update({
+      embeds: embeds.slice(0, 10),
+      components: [],
+    });
+    return true;
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId === CUSTOM_MODAL_ID) {
+    const name = interaction.fields.getTextInputValue('name').trim();
+    if (name.length < 2) {
+      await interaction.reply(errorReply('вкажи назву контракту'));
+      return true;
+    }
+    const draft = { contract: name.slice(0, 80), people: [] };
+    putDraft(interaction.guildId, interaction.user.id, draft);
+    if (interaction.isFromMessage()) {
+      await interaction.update(draftPayload(draft));
+    } else {
+      await interaction.reply({ ...draftPayload(draft), flags: MessageFlags.Ephemeral });
+    }
+    return true;
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId === MEMBER_MODAL_ID) {
+    const draft = getDraft(interaction.guildId, interaction.user.id);
+    if (!draft) {
+      await interaction.reply(errorReply('чернетка застаріла · натисни кнопку ще раз'));
+      return true;
+    }
+
+    const name = interaction.fields.getTextInputValue('nick').trim();
+    const staticId = interaction.fields.getTextInputValue('static').trim();
+    const amountRaw = interaction.fields.getTextInputValue('amount').trim().replace(',', '.');
+    const percentRaw = String(interaction.fields.getTextInputValue('percent') || '')
+      .trim()
+      .replace(',', '.')
+      .replace('%', '');
+
+    if (!/^\d{1,12}$/.test(staticId)) {
+      await interaction.reply(errorReply('static ID має бути числом'));
+      return true;
+    }
+    const amount = Number(amountRaw);
+    if (!Number.isFinite(amount) || amount < 0) {
+      await interaction.reply(errorReply('значення має бути числом'));
+      return true;
+    }
+    let percent = null;
+    if (percentRaw) {
+      percent = Number(percentRaw);
+      if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+        await interaction.reply(errorReply('відсоток має бути від 0 до 100'));
+        return true;
+      }
+    }
+
+    const person = {
+      name: name.slice(0, 32),
+      staticId,
+      amount: Math.round(amount),
+      percent,
+    };
+    const existing = draft.people.findIndex((item) => item.staticId === staticId);
+    if (existing >= 0) draft.people[existing] = person;
+    else draft.people.push(person);
+    putDraft(interaction.guildId, interaction.user.id, draft);
+
+    if (interaction.isFromMessage()) {
+      await interaction.update(draftPayload(draft));
+    } else {
+      await interaction.reply({ ...draftPayload(draft), flags: MessageFlags.Ephemeral });
+    }
     return true;
   }
 
