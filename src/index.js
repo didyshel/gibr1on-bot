@@ -164,11 +164,20 @@ let handleApplicationsInteraction = async (interaction) => {
     errorReply('заявки не завантажено · Pull + Restart на FadeHost'),
   );
 };
+
 safeRegister('applications', () => {
   const apps = require('./features/applications');
   handleApplicationsInteraction = apps.handleApplicationsInteraction;
   apps.registerApplications(client);
 });
+
+let handleContractsInteraction = async (interaction) => {
+  await safeRespond(
+    interaction,
+    errorReply('контракти не завантажено · Pull + Restart на FadeHost'),
+  );
+  return true;
+};
 
 safeRegister('reminders', () => require('./features/reminders').registerReminders(client));
 safeRegister('birthdays', () => require('./features/birthdays').registerBirthdays(client));
@@ -178,6 +187,11 @@ safeRegister('automod', () => require('./features/automod').registerAutomod(clie
 safeRegister('levels', () => require('./features/levels').registerLevels(client));
 safeRegister('afkDetect', () => require('./features/afkDetect').registerAfkDetect(client));
 safeRegister('backup', () => require('./features/backup').registerBackup(client));
+safeRegister('familyContracts', () => {
+  const contracts = require('./features/familyContracts');
+  handleContractsInteraction = contracts.handleContractsInteraction;
+  contracts.registerFamilyContracts(client);
+});
 
 const helpCommand = require('./commands/help');
 
@@ -284,33 +298,43 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isChatInputCommand()) {
       const t0 = Date.now();
-      try {
-        await interaction.deferReply();
-        console.log(`[interaction] deferred · /${interaction.commandName} · ${Date.now() - t0}ms`);
-      } catch (error) {
-        console.error(
-          `[interaction] defer fail · /${interaction.commandName} · ${Date.now() - t0}ms ·`,
-          error.message,
-        );
-        return;
+      const command = client.commands.get(interaction.commandName);
+      const skipDefer = Boolean(
+        command &&
+          (command.skipDefer ||
+            (typeof command.shouldSkipDefer === 'function' && command.shouldSkipDefer(interaction))),
+      );
+
+      if (!skipDefer) {
+        try {
+          await interaction.deferReply();
+          console.log(`[interaction] deferred · /${interaction.commandName} · ${Date.now() - t0}ms`);
+        } catch (error) {
+          console.error(
+            `[interaction] defer fail · /${interaction.commandName} · ${Date.now() - t0}ms ·`,
+            error.message,
+          );
+          return;
+        }
+        patchDeferredInteraction(interaction);
       }
 
-      patchDeferredInteraction(interaction);
-
-      const command = client.commands.get(interaction.commandName);
       if (!command) {
         console.warn(`[interaction] немає хендлера: /${interaction.commandName}`);
-        await interaction.editReply({
+        const missing = {
           embeds: errorReply(
             `команда \`/${interaction.commandName}\` не завантажена · Redeploy на FadeHost`,
           ).embeds,
-        });
+        };
+        if (skipDefer) await safeRespond(interaction, { ...missing, flags: MessageFlags.Ephemeral });
+        else await interaction.editReply(missing);
         return;
       }
 
       const access = assertInteractionAccess(interaction, command);
       if (!access.ok) {
-        await interaction.editReply({ embeds: errorReply(access.reason).embeds });
+        if (skipDefer) await safeRespond(interaction, errorReply(access.reason));
+        else await interaction.editReply({ embeds: errorReply(access.reason).embeds });
         return;
       }
 
@@ -334,6 +358,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return;
       }
       await handleTempVoiceInteraction(interaction);
+      return;
+    }
+
+    if (tvId.startsWith('contract:')) {
+      const access = assertInteractionAccess(interaction);
+      if (!access.ok) {
+        await safeRespond(interaction, errorReply(access.reason));
+        return;
+      }
+      const handled = await handleContractsInteraction(interaction);
+      if (!handled) {
+        await safeRespond(interaction, errorReply('невідома дія контракту'));
+      }
       return;
     }
 

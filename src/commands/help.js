@@ -36,6 +36,7 @@ const PAGES = {
       '`/level` · `/leaderboard` · `/levelrole setup`',
       '`/vc` — керування temp voice',
       '`/voice` — moveall / muteall / afk',
+      '`/family` · кнопка **Внести контракт** у каналі історії',
       'канал **info user** — картка за id',
     ].join('\n'),
   },

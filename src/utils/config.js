@@ -77,6 +77,8 @@ module.exports = {
   /** Канал розгляду заявок (/apply) */
   applyReviewChannelId: () =>
     env('APPLY_REVIEW_CHANNEL_ID') || '1554237922343911576',
+  /** Канал історії контрактів Nemiroff */
+  contractChannelId: () => env('CONTRACT_CHANNEL_ID') || '1587063101193453608',
   /** Роль при прийнятті заявки — можна перевизначити в /apply setup */
   applyAcceptRoleId: () => env('APPLY_ACCEPT_ROLE_ID'),
   automodInvites: () => envFlag('AUTOMOD_INVITES', true),

@@ -80,6 +80,34 @@ function allowedRoleIds() {
   return envList('ALLOWED_ROLE_IDS');
 }
 
+/** Контракти / картка сім'ї — лише ці ролі (і OWNER_IDS). */
+const DEFAULT_FAMILY_ROLE_IDS = ['1554200978020896828', '1554201020014403694'];
+const FAMILY_COMMANDS = new Set(['contract', 'family']);
+
+function familyRoleIds() {
+  const fromEnv = envList('CONTRACT_ROLE_IDS');
+  return fromEnv.length ? fromEnv : DEFAULT_FAMILY_ROLE_IDS;
+}
+
+function memberHasAnyRole(member, roleIds) {
+  if (!member || !roleIds?.length) return false;
+
+  if (member.roles?.cache?.has) {
+    return roleIds.some((id) => member.roles.cache.has(id));
+  }
+  if (Array.isArray(member.roles)) {
+    return roleIds.some((id) => member.roles.includes(id));
+  }
+  if (Array.isArray(member._roles)) {
+    return roleIds.some((id) => member._roles.includes(id));
+  }
+  return false;
+}
+
+function memberHasFamilyRole(member) {
+  return memberHasAnyRole(member, familyRoleIds());
+}
+
 function leaveUnknownGuilds() {
   const value = process.env.LEAVE_UNKNOWN_GUILDS;
   if (value == null || value === '') return true;
@@ -176,6 +204,8 @@ function assertInteractionAccess(interaction, command = null) {
   const customId = interaction.customId || '';
   const isPublicCmd = cmdName && PUBLIC_COMMANDS.has(cmdName);
   const isOwnerCmd = cmdName && OWNER_ONLY_COMMANDS.has(cmdName);
+  const isFamilyCmd = cmdName && FAMILY_COMMANDS.has(cmdName);
+  const isFamilyUi = customId.startsWith('contract:');
   const isPublicUi =
     customId.startsWith('help:') ||
     customId.startsWith('selfrole:') ||
@@ -196,6 +226,13 @@ function assertInteractionAccess(interaction, command = null) {
   }
 
   if (isOwner(interaction.user.id)) return { ok: true };
+
+  if (isFamilyCmd || isFamilyUi) {
+    if (!memberHasFamilyRole(interaction.member)) {
+      return { ok: false, reason: 'контракти сім\'ї лише для дозволених ролей' };
+    }
+    return { ok: true };
+  }
 
   if (isPublicCmd || isPublicUi) {
     return { ok: true };
@@ -223,11 +260,13 @@ module.exports = {
   OWNER_ONLY_COMMANDS,
   allowedGuildIds,
   allowedRoleIds,
+  familyRoleIds,
   ownerIds,
   leaveUnknownGuilds,
   isAllowedGuild,
   isOwner,
   memberHasAllowedRole,
+  memberHasFamilyRole,
   isSafeToken,
   isDangerousRole,
   checkRateLimit,
