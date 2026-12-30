@@ -12,7 +12,7 @@ module.exports = {
     .addChannelOption((opt) =>
       opt
         .setName('channel')
-        .setDescription('Канал історії, де буде кнопка')
+        .setDescription('Канал, де буде кнопка внесення контракту')
         .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
         .setRequired(false),
     ),
@@ -23,7 +23,7 @@ module.exports = {
       interaction.guild.channels.cache.get(contractChannelId()) ||
       (await interaction.guild.channels.fetch(contractChannelId()).catch(() => null));
     if (!channel?.isTextBased?.()) {
-      return interaction.reply(errorReply(`канал історії ${contractChannelId()} не знайдено`));
+      return interaction.reply(errorReply(`канал кнопки ${contractChannelId()} не знайдено`));
     }
     const me = interaction.guild.members.me;
     const perms = channel.permissionsFor(me);
@@ -37,7 +37,7 @@ module.exports = {
       embeds: [
         successEmbed({
           title: 'кнопка контрактів',
-          description: `${channel} · далі лише кнопка **Внести контракт** і вікно для рядків планшета${extra}`,
+          description: `${channel} · кнопка **Внести контракт**. Підсумки йдуть в окремий канал.${extra}`,
         }),
       ],
     });

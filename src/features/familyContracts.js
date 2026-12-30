@@ -9,10 +9,15 @@ const {
   MessageFlags,
 } = require('discord.js');
 const { isAllowedGuild, allowedGuildIds } = require('../utils/security');
-const { contractChannelId } = require('../utils/config');
+const { contractChannelId, contractResultChannelId } = require('../utils/config');
 const { readJson, writeJson } = require('../utils/store');
 const { brandEmbed, errorReply, successEmbed, BRAND } = require('../utils/style');
 const { getFamilyCard, apiErrorText, familyTag } = require('../utils/ngApi');
+const {
+  recordContractEntries,
+  handleStatsInteraction,
+  registerContractStats,
+} = require('./contractStats');
 
 const FILE = 'contracts.json';
 const REPORT_MODAL_ID = 'contract:report';
@@ -52,12 +57,12 @@ function saveStore(store) {
 function guildState(store, guildId) {
   if (!store[guildId] || typeof store[guildId] !== 'object') {
     store[guildId] = {
-      channelId: contractChannelId(),
+      channelId: contractResultChannelId(),
       nextNumber: 1,
       items: [],
     };
   }
-  if (!store[guildId].channelId) store[guildId].channelId = contractChannelId();
+  store[guildId].channelId = contractResultChannelId() || store[guildId].channelId;
   if (!Array.isArray(store[guildId].items)) store[guildId].items = [];
   if (!Number.isFinite(store[guildId].nextNumber) || store[guildId].nextNumber < 1) {
     store[guildId].nextNumber = 1;
@@ -306,6 +311,13 @@ function sumPoints(participants) {
   );
 }
 
+function contractKindLabel(entry) {
+  const name = String(entry?.name || '');
+  const unit = String(entry?.unit || '');
+  if (unit === 'угон' || /викраден/i.test(name)) return 'Викрадення';
+  return 'Пограбування';
+}
+
 function contractEmbed(entry) {
   const mention = entry.reporterId ? `<@${entry.reporterId}>` : entry.reporterName || 'невідомо';
   const staticPart = entry.staticId ? ` | ${entry.staticId}` : '';
@@ -325,9 +337,10 @@ function contractEmbed(entry) {
     .join('\n');
 
   return brandEmbed({
-    title: `Контракт «${entry.name}»`,
+    title: `Звіт контракту "${contractKindLabel(entry)}" №${entry.number}`,
     color: 0x3ba55d,
     description: [
+      `**${entry.name}**`,
       `🟢 **Виконано.** Разом **${entry.points}** ${unitLabel(unit, entry.points)}.`,
       people,
       '',
@@ -388,7 +401,7 @@ function panelPayload(family) {
   return {
     embeds: [
       brandEmbed({
-        title: 'Усе прозоро',
+        title: 'Внесення контракту',
         color: BRAND.color,
         thumbnail: family?.logoUrl || undefined,
         description: [
@@ -671,13 +684,13 @@ function readPaste(interaction) {
 async function postContracts(interaction, contracts, staticId) {
   const store = loadStore();
   const state = guildState(store, interaction.guildId);
-  const channelId = state.channelId || contractChannelId();
+  const channelId = contractResultChannelId() || state.channelId;
   if (!channelId) {
-    return { error: 'канал історії ще не поставлений' };
+    return { error: 'канал підсумків ще не поставлений' };
   }
   const channel = await resolveLogChannel(interaction.guild, channelId);
   if (!channel) {
-    return { error: 'канал історії не знайдено' };
+    return { error: 'канал підсумків не знайдено' };
   }
 
   const saved = [];
@@ -694,7 +707,7 @@ async function postContracts(interaction, contracts, staticId) {
       at: Date.now(),
     };
     const sent = await channel.send({ embeds: [contractEmbed(entry)] }).catch(() => null);
-    if (!sent) return { error: 'не вдалося написати в канал історії', saved };
+    if (!sent) return { error: 'не вдалося написати в канал підсумків', saved };
     entry.messageId = sent.id;
     state.items.push(entry);
     state.nextNumber += 1;
@@ -703,10 +716,15 @@ async function postContracts(interaction, contracts, staticId) {
 
   if (state.items.length > 300) state.items = state.items.slice(-300);
   saveStore(store);
+  recordContractEntries(interaction.guildId, saved);
   return { channel, saved };
 }
 
 async function handleContractsInteraction(interaction) {
+  if (String(interaction.customId || '').startsWith('contract:stats')) {
+    return handleStatsInteraction(interaction);
+  }
+
   if (interaction.isButton() && interaction.customId === OPEN_BUTTON_ID) {
     clearDraft(interaction.guildId, interaction.user.id);
     await interaction.reply(pickerPayload());
@@ -863,7 +881,7 @@ async function handleContractsInteraction(interaction) {
     if (interaction.customId === CALC_MODAL_ID) {
       putPending(interaction.guildId, interaction.user.id, { contracts: parsed.contracts, staticId });
       const store = loadStore();
-      const canSave = Boolean(guildState(store, interaction.guildId).channelId);
+      const canSave = Boolean(contractResultChannelId() || guildState(store, interaction.guildId).channelId);
       await interaction.reply({
         embeds: calcEmbeds(parsed).slice(0, 10),
         components: canSave ? [saveRow(interaction.user.id)] : [],
@@ -873,9 +891,7 @@ async function handleContractsInteraction(interaction) {
     }
 
     const embeds = calcEmbeds(parsed).slice(0, 10);
-    const store = loadStore();
-    const state = guildState(store, interaction.guildId);
-    if (state.channelId) {
+    if (contractResultChannelId()) {
       const posted = await postContracts(interaction, parsed.contracts, staticId);
       if (posted.error) {
         embeds.push(
@@ -917,7 +933,7 @@ async function handleContractsInteraction(interaction) {
           title: 'контракт записано',
           description: posted.saved
             .map((entry) => `№${entry.number} · **${entry.name}** · ${entry.points}`)
-            .concat([`канал: ${posted.channel}`])
+            .concat([`підсумок: ${posted.channel}`])
             .join('\n'),
         }),
       ],
@@ -956,7 +972,7 @@ async function ensureContractPanel(guild, channelOverride = null) {
 
   const store = loadStore();
   const state = guildState(store, guild.id);
-  state.channelId = channel.id;
+  state.channelId = contractResultChannelId() || channel.id;
   state.panelChannelId = channel.id;
 
   const card = await familyCardSafe();
@@ -982,7 +998,7 @@ async function ensureContractPanel(guild, channelOverride = null) {
 async function setupChannel(interaction, channel) {
   const store = loadStore();
   const state = guildState(store, interaction.guildId);
-  state.channelId = channel.id;
+  state.channelId = contractResultChannelId() || channel.id;
   state.panelChannelId = channel.id;
   saveStore(store);
   return ensureContractPanel(interaction.guild, channel);
@@ -1002,6 +1018,7 @@ async function refreshContractPanels(client) {
 }
 
 function registerFamilyContracts(client) {
+  registerContractStats(client);
   client.once(Events.ClientReady, () => {
     setTimeout(() => {
       refreshContractPanels(client).catch((err) =>

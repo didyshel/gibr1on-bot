@@ -77,8 +77,21 @@ module.exports = {
   /** Канал розгляду заявок (/apply) */
   applyReviewChannelId: () =>
     env('APPLY_REVIEW_CHANNEL_ID') || '1554237922343911576',
-  /** Канал історії контрактів Nemiroff */
+  /** Канал кнопки внесення контрактів Nemiroff */
   contractChannelId: () => env('CONTRACT_CHANNEL_ID') || '1587063101193453608',
+  /** Канал підсумків після внесення учасників */
+  contractResultChannelId: () => env('CONTRACT_RESULT_CHANNEL_ID') || '1587104094575796353',
+  /** Канал кнопок підрахунку угонів і пограбувань за дати */
+  contractStatsChannelId: () =>
+    env('CONTRACT_STATS_CHANNEL_ID') || env('CONTRACT_CHANNEL_ID') || '1587063101193453608',
+  /** Канал кнопки підрахунку пограбувань за дати */
+  contractRobberyStatsChannelId: () =>
+    env('CONTRACT_ROBBERY_STATS_CHANNEL_ID') ||
+    env('CONTRACT_CHANNEL_ID') ||
+    '1587063101193453608',
+  /** Канал результатів підрахунку за дати */
+  contractStatsResultChannelId: () =>
+    env('CONTRACT_STATS_RESULT_CHANNEL_ID') || '1587116296544329889',
   /** Роль при прийнятті заявки — можна перевизначити в /apply setup */
   applyAcceptRoleId: () => env('APPLY_ACCEPT_ROLE_ID'),
   automodInvites: () => envFlag('AUTOMOD_INVITES', true),
